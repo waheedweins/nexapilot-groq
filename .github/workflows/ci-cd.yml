@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/nexapilot-ai
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/nexapilot-groq
 
 jobs:
   lint:

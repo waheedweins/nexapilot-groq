@@ -1,24 +1,32 @@
-"""app/tools/duckduckgo_search.py — Free open-web search using DuckDuckGo"""
+"""app/tools/duckduckgo_search.py — Free open-web search using DuckDuckGo (ddgs)."""
 
-from duckduckgo_search import DDGS
+import asyncio
+from typing import Any
+
+from ddgs import DDGS
+
 from app.logging_config import get_logger
 
 logger = get_logger(__name__)
 
 
-async def search_via_duckduckgo(query: str, max_results: int = 5) -> list[dict]:
-    """Performs a free, keyless open-web search using DuckDuckGo."""
+def _run_ddgs_text(query: str, max_results: int) -> list[dict[str, Any]]:
+    with DDGS() as ddgs:
+        raw_results = ddgs.text(query, max_results=max_results)
+        return [
+            {
+                "title": r.get("title"),
+                "url": r.get("href"),
+                "content": r.get("body"),
+            }
+            for r in raw_results
+        ]
+
+
+async def search_via_duckduckgo(query: str, max_results: int = 5) -> list[dict[str, Any]]:
+    """Performs a free, keyless open-web search using DuckDuckGo without blocking the event loop."""
     try:
-        with DDGS() as ddgs:
-            results = [
-                {
-                    "title": r.get("title"),
-                    "url": r.get("href"),
-                    "content": r.get("body"),
-                }
-                for r in ddgs.text(query, max_results=max_results)
-            ]
-        return results
+        return await asyncio.to_thread(_run_ddgs_text, query, max_results)
     except Exception as e:
         logger.exception("duckduckgo_search_failed", error=str(e))
         return []

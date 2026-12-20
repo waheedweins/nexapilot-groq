@@ -1,5 +1,7 @@
 """app/core/rag.py — LangChain Qdrant Vector Store & FastEmbed Local Embeddings"""
 
+from functools import lru_cache
+
 from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient
@@ -11,8 +13,9 @@ from app.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+@lru_cache(maxsize=1)
 def get_vector_store() -> QdrantVectorStore:
-    """Initializes and returns the LangChain Qdrant vector store using FastEmbed (384 dims)."""
+    """Initializes and caches the LangChain Qdrant vector store using FastEmbed (384 dims)."""
     settings = get_settings()
     embeddings = FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
 
@@ -21,8 +24,7 @@ def get_vector_store() -> QdrantVectorStore:
         api_key=settings.qdrant_api_key,
     )
 
-    collections = client.get_collections().collections
-    collection_names = [c.name for c in collections]
+    collection_names = {c.name for c in client.get_collections().collections}
 
     if settings.qdrant_collection_name not in collection_names:
         client.create_collection(

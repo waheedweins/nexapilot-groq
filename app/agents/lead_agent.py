@@ -4,11 +4,59 @@ Uses the centralized Groq LLM client when configured, falling back to
 deterministic heuristics for tests and CI/CD.
 """
 
+from enum import Enum
+import re
+
 from app.agents.base import GraphState, log_step
 from app.config import get_settings
 from app.core.llm import call_lite_llm
 
 name = "lead_agent"
+
+
+class LeadScore(str, Enum):
+    HOT = "hot"
+    WARM = "warm"
+    COLD = "cold"
+
+
+_LABELED_SCORE_RE = re.compile(
+    r"(?im)(?:lead\s*score|score|classification|rating|tier)"
+    r"\s*[:\-–—*`#]+\s*\*{0,2}\b(hot|warm|cold)\b\*{0,2}"
+)
+_LINE_SCORE_RE = re.compile(
+    r"(?im)^\s*(?:[#>*\-+]|\d+\.)?\s*\*{0,2}\b(hot|warm|cold)\b\*{0,2}\s*(?:[:\-–—|]|$)"
+)
+_NEGATED_SCORE_RE = re.compile(
+    r"(?i)\b(?:not|neither|nor|less\s+than|non)[- ]+(?:a\s+)?(?:very\s+)?(hot|warm|cold)\b"
+)
+_BARE_SCORE_RE = re.compile(r"(?i)\b(hot|warm|cold)\b")
+
+
+def parse_lead_score(response_text: str | None) -> LeadScore | None:
+    """Extract a lead score ('hot', 'warm', or 'cold') from LLM response text."""
+    if not response_text or not response_text.strip():
+        return None
+
+    labeled_match = _LABELED_SCORE_RE.search(response_text)
+    if labeled_match:
+        return LeadScore(labeled_match.group(1).lower())
+
+    line_match = _LINE_SCORE_RE.search(response_text)
+    if line_match:
+        return LeadScore(line_match.group(1).lower())
+
+    sanitized = _NEGATED_SCORE_RE.sub(" ", response_text)
+    bare_matches = [m.group(1).lower() for m in _BARE_SCORE_RE.finditer(sanitized)]
+    if len(bare_matches) == 1:
+        return LeadScore(bare_matches[0])
+
+    if bare_matches:
+        head_match = _BARE_SCORE_RE.search(sanitized[:300])
+        if head_match:
+            return LeadScore(head_match.group(1).lower())
+
+    return None
 
 
 async def _score_with_llm(payload: dict, research_notes: list[dict]) -> tuple[str, str]:
@@ -29,14 +77,8 @@ async def _score_with_llm(payload: dict, research_notes: list[dict]) -> tuple[st
             response_content = await call_lite_llm(
                 prompt, system_instruction=system_prompt, use_fast=True
             )
-            response_text = response_content.strip().lower()
-
-            score = "warm"
-            if "hot" in response_text[:20]:
-                score = "hot"
-            elif "cold" in response_text[:20]:
-                score = "cold"
-
+            parsed = parse_lead_score(response_content)
+            score = parsed.value if parsed is not None else LeadScore.WARM.value
             return score, response_content
 
         except Exception:
@@ -47,10 +89,10 @@ async def _score_with_llm(payload: dict, research_notes: list[dict]) -> tuple[st
     has_notes = bool(research_notes) and research_notes[0].get("url") is not None
 
     if has_website and has_notes:
-        return "warm", "Company has an active web presence and research notes were found."
+        return LeadScore.WARM.value, "Company has an active web presence and research notes were found."
     if has_website:
-        return "warm", "Company has a website; research was inconclusive."
-    return "cold", "No website or usable research notes were found."
+        return LeadScore.WARM.value, "Company has a website; research was inconclusive."
+    return LeadScore.COLD.value, "No website or usable research notes were found."
 
 
 async def run(state: GraphState) -> GraphState:

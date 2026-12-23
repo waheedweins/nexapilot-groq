@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     def is_test(self) -> bool:
         return self.environment.lower() in ("test", "ci")
 
+    @is_test.setter
+    def is_test(self, value: bool) -> None:
+        self.environment = "test" if value else "development"
+
     @model_validator(mode="before")
     @classmethod
     def parse_cors_origins(cls, values: dict[str, Any]) -> dict[str, Any]:
